@@ -1,5 +1,6 @@
 import 'cancellation.dart';
 import 'connection.dart';
+import 'connection/transaction_health.dart';
 import 'exception.dart';
 import 'metadata_cache.dart';
 import 'models/bulk.dart';
@@ -20,11 +21,14 @@ class MssqlTransaction with MssqlSession {
   MssqlTransaction._(
     this.connection,
     this._worker, {
+    required TransactionHealth health,
     required MssqlTransactionObservation? observation,
-  }) : _observation = observation;
+  }) : _health = health,
+       _observation = observation;
 
   final MssqlConnection connection;
   final ConnectionWorker _worker;
+  final TransactionHealth _health;
   final MssqlTransactionObservation? _observation;
   bool _completed = false;
   bool _closed = false;
@@ -45,10 +49,10 @@ class MssqlTransaction with MssqlSession {
 
   /// Whether the server has refused further work on this transaction.
   ///
-  /// A unique-key collision alone does not doom a transaction; a failed
-  /// `ROLLBACK TO SAVEPOINT` does, and a later statement would only hide the
-  /// first error.
-  bool get isDoomed => _doomed;
+  /// Under `XACT_ABORT ON`, the default, any failed statement does this,
+  /// including a unique-key collision. A failed `ROLLBACK TO SAVEPOINT` does
+  /// it under either setting.
+  bool get isDoomed => _doomed || _health.isLost;
   int? get transactionId => _observation?.transactionId;
 
   @override
@@ -283,6 +287,11 @@ class MssqlTransaction with MssqlSession {
 
   Future<void> rollback() async {
     if (_closed || _completed) return;
+    if (_health.rolledBack) {
+      _completed = true;
+      _observation?.complete(MssqlTransactionOutcome.rolledBack);
+      return;
+    }
     try {
       await _rollbackNative();
     } catch (error) {
@@ -304,6 +313,7 @@ class MssqlTransaction with MssqlSession {
       'ROLLBACK TRANSACTION;',
       connection.config.defaultQueryTimeout,
     ),
+    rollback: true,
   );
 
   Future<void> close() async {
@@ -314,6 +324,11 @@ class MssqlTransaction with MssqlSession {
       return;
     }
     _completed = true;
+    if (_health.rolledBack) {
+      _observation?.complete(MssqlTransactionOutcome.rolledBack);
+      await mssqlReleaseAfterTransaction(connection);
+      return;
+    }
     try {
       await _rollbackNative();
     } catch (error) {
@@ -332,6 +347,11 @@ class MssqlTransaction with MssqlSession {
       _observation?.fail(callbackError, MssqlTransactionSettlement.unknown);
       return;
     }
+    if (_health.rolledBack) {
+      _completed = true;
+      _observation?.fail(callbackError, MssqlTransactionSettlement.rolledBack);
+      return;
+    }
     try {
       await _rollbackNative();
       _completed = true;
@@ -347,6 +367,7 @@ class MssqlTransaction with MssqlSession {
   void _ensureActive() {
     if (_closed) throw StateError('The transaction is closed.');
     if (_completed) throw StateError('The transaction has already completed.');
+    _health.ensureUsable();
     if (_doomed) {
       throw StateError(
         'The transaction is doomed: the server refused to roll back to a '
@@ -360,8 +381,14 @@ class MssqlTransaction with MssqlSession {
 MssqlTransaction mssqlCreateTransaction(
   MssqlConnection connection,
   ConnectionWorker worker, {
+  required TransactionHealth health,
   required MssqlTransactionObservation? observation,
-}) => MssqlTransaction._(connection, worker, observation: observation);
+}) => MssqlTransaction._(
+  connection,
+  worker,
+  health: health,
+  observation: observation,
+);
 
 Future<void> mssqlRollbackAfterCallbackError(
   MssqlTransaction transaction,

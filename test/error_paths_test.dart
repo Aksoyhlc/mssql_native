@@ -258,9 +258,9 @@ RAISERROR (N'ikinci hata', 16, 1);
               ),
             ),
           );
-          expect(await tx.queryScalar<int>('SELECT @@TRANCOUNT'), 0);
-          expect(await tx.queryScalar<int>('SELECT XACT_STATE()'), 0);
-          await expectLater(tx.commit(), throwsA(isA<MssqlException>()));
+          expect(tx.isDoomed, isTrue);
+          await expectLater(tx.queryScalar<int>('SELECT 1'), throwsStateError);
+          await expectLater(tx.commit(), throwsStateError);
           await tx.close();
           expect(connection.isClosed, isFalse);
           await expectStillUsable();

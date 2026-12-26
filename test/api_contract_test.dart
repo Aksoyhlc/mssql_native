@@ -663,22 +663,22 @@ void main() {
       }
     });
 
-    test('a config written in Dart defaults to off', () {
+    test('a config written in Dart defaults to require', () {
       const c = MssqlConnectionConfig(
         host: 'db',
         database: 'app',
         username: 'sa',
         password: 'x',
       );
-      expect(c.encryption, MssqlEncryption.off);
+      expect(c.encryption, MssqlEncryption.require);
       expect(c.encryption, MssqlDefaults.encryption);
     });
 
-    test('a connection string with no Encrypt defaults to off too', () {
+    test('a connection string with no Encrypt defaults to require too', () {
       final c = MssqlConnectionConfig.fromConnectionString(
         'Server=db,1433;Database=app;User Id=sa;Password=x',
       );
-      expect(c.encryption, MssqlEncryption.off);
+      expect(c.encryption, MssqlEncryption.require);
       expect(c.encryption, MssqlDefaults.encryption);
     });
   });

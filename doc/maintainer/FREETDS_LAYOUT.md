@@ -49,8 +49,10 @@ is unmodified upstream, so nothing should differ.
 
 | Platform | Packaged files |
 |---|---|
-| Windows | `windows/vendor/freetds` |
-| Linux | `linux/vendor/freetds` |
+| Windows x64 | `windows/vendor/freetds` |
+| Windows arm64 | `windows/arm64/vendor/freetds` |
+| Linux x64 | `linux/vendor/freetds` |
+| Linux arm64 | `linux/arm64/vendor/freetds` |
 | macOS and iOS | `darwin/mssql_native/Frameworks` |
 | Android | `android/src/main/jniLibs` |
 

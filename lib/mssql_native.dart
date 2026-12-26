@@ -4,7 +4,7 @@
 /// database / username / password), [MssqlConnection.open] (a
 /// [MssqlConnectionConfig]), [MssqlConnection.connectString] (.NET-style).
 /// Defaults live in [MssqlDefaults]: `decimalMode` is
-/// [MssqlDecimalMode.exact], `encryption` is [MssqlEncryption.off].
+/// [MssqlDecimalMode.exact], `encryption` is [MssqlEncryption.require].
 library;
 
 export 'src/cancellation.dart' show MssqlCancellationToken;

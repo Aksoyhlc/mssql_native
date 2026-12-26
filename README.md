@@ -67,7 +67,7 @@ part of the SQL text.
 
 ```yaml
 dependencies:
-  mssql_native: ^0.2.0
+  mssql_native: ^1.0.0
 ```
 
 The build hook packages the native libraries during `dart run`,
@@ -80,7 +80,7 @@ separate build step and nothing to configure.
 import 'package:mssql_native/mssql_native.dart';
 
 Future<void> main() async {
-  await MssqlRuntime.instance.initialize();
+  await MssqlRuntime.instance.initialize(tls: const MssqlTlsTrust.system());
 
   final connection = await MssqlConnection.connect(
     host: 'sql.example.com',
@@ -105,9 +105,11 @@ Future<void> main() async {
 }
 ```
 
-`MssqlRuntime.instance.initialize()` loads the native libraries once per
-process. Call it before the first connection and shut it down when the
-application ends.
+`MssqlRuntime.instance.initialize` loads the native libraries and fixes
+certificate trust once per process. Call it before the first connection and
+shut it down when the application ends. Sessions are encrypted by default, so a
+connection is refused until trust is configured; see
+[Encryption and certificate trust](#encryption-and-certificate-trust).
 
 In a Flutter application both calls belong in `main()`, before `runApp`, so no
 widget can reach an uninitialized runtime:
@@ -115,7 +117,7 @@ widget can reach an uninitialized runtime:
 ```dart
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await MssqlRuntime.instance.initialize();
+  await MssqlRuntime.instance.initialize(tls: const MssqlTlsTrust.system());
 
   final connection = await MssqlConnection.connect(
     host: 'sql.example.com',
@@ -164,7 +166,8 @@ from those platforms.
 
 ### Connection strings
 
-An existing .NET connection string works as it is:
+An existing .NET connection string works as it is. As in SqlClient, a string
+without `Encrypt` is encrypted; `Encrypt=false` connects in plaintext:
 
 ```dart
 final connection = await MssqlConnection.connectString(
@@ -347,8 +350,12 @@ await connection.transaction((tx) async {
 });
 ```
 
-When SQL Server aborts the batch itself the transaction is doomed and a
-savepoint cannot rescue it. `tx.isDoomed` reports that state.
+With `XACT_ABORT ON`, the default, a failed statement makes SQL Server roll the
+whole transaction back, and a savepoint cannot rescue it. The driver detects
+this: `tx.isDoomed` becomes true, and every later statement and the commit throw
+a `StateError` even if the callback caught the first error. To keep a
+transaction open after a failed statement, as the example above does, open the
+connection with `MssqlSessionOptions(xactAbort: false)`.
 
 ## Connection pooling
 
@@ -483,9 +490,10 @@ to declare every column's SQL type yourself.
 These are two separate settings, and they are configured in two places
 because SQL Server and FreeTDS treat them differently.
 
-**Encryption is per connection.** The default is `MssqlEncryption.off`, which
-is FreeTDS's own behaviour. `request`, `require` and `strict` are the
-alternatives.
+**Encryption is per connection.** The default is `MssqlEncryption.require`:
+the whole session is encrypted or the connection is refused. `strict`,
+`request` and `off` are the alternatives. `off` protects only the login packet;
+queries and results travel in the clear.
 
 **Certificate trust is per process**, because FreeTDS reads it from a
 configuration file located through an environment variable. Configure it once,
@@ -499,11 +507,10 @@ final connection = await MssqlConnection.connect(
   database: 'warehouse',
   username: 'app',
   password: password,
-  encryption: MssqlEncryption.require,
 );
 ```
 
-Asking for encryption without configuring trust would produce a session that
+Encrypting without configuring trust would produce a session that
 is encrypted but accepts any certificate, which is indistinguishable from a
 verified one. The driver refuses to connect instead, and the error names what
 to add.
@@ -530,8 +537,7 @@ Calling `initialize` twice with different trust is an error rather than a
 silent no-op, so a second caller cannot believe it configured trust while open
 connections kept the first caller's.
 
-All supported platforms ship with TLS available. No rebuild is needed to turn
-it on.
+All supported platforms ship with TLS available.
 
 ### Old servers
 
@@ -749,7 +755,7 @@ Dart runtime filesystem and glibc's gconv converters — the driver runs every
 string through iconv, which loads those at runtime:
 
 ```bash
-docker build --platform linux/amd64 -f example_cli/Dockerfile -t mssql-cli .
+docker build --platform linux/amd64 -f example_cli/Dockerfile -t mssql-cli .   # or linux/arm64
 docker run --rm --env-file database.env mssql-cli
 ```
 
@@ -782,14 +788,14 @@ The runtime does not import Flutter libraries.
 
 | Platform | Architectures | Minimum |
 |---|---|---|
-| Windows | x64 | 64-bit Windows |
-| Linux | x64 | glibc 2.34 |
+| Windows | x64, arm64 | 64-bit Windows |
+| Linux | x64, arm64 | glibc 2.34 |
 | macOS | arm64, x86_64 | 11.0 on Apple Silicon, 10.15 on Intel |
 | iOS | arm64 device, arm64 and x86_64 simulator | 13.0, or 14.0 for the arm64 simulator |
 | Android | arm64-v8a, x86_64 | API 24 |
 
-Web, 32-bit Android, ARM64 Linux and ARM64 Windows are not packaged. A build
-for one of them fails at build time rather than at runtime. The bundled
+Web and 32-bit Android are not packaged. A build for one of them
+fails at build time rather than at runtime. The bundled
 FreeTDS source can be rebuilt for a different target; the build documents are
 under [`doc/maintainer/`](doc/maintainer/).
 

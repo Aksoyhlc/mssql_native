@@ -14,18 +14,18 @@ cannot be changed independently for each connection.
 
 | Mode | Behavior |
 |---|---|
-| `MssqlEncryption.off` | Only SQL Server's login packet protection; the session is otherwise plaintext; package default |
+| `MssqlEncryption.off` | Only SQL Server's login packet protection; the session is otherwise plaintext |
 | `MssqlEncryption.request` | Accept server-forced encryption but do not require an encrypted session |
-| `MssqlEncryption.require` | Require the complete session to be encrypted |
+| `MssqlEncryption.require` | Require the complete session to be encrypted; package default |
 | `MssqlEncryption.strict` | Establish TLS before the login packet; requires SQL Server 2022/Azure strict support |
 
 `request` does not mean “encrypt when possible.” Against a server that does
 not force encryption, it produces an unencrypted session. Use `require` when
 encryption is required.
 
-No TLS initialization is needed for the default `off` mode. Trust becomes
-required only after an application explicitly selects `require` or
-`strict`.
+Trust must therefore be configured before the first connection. Without it a
+connection is refused before login. Only an explicit `off` or `request` opens
+without a trust decision.
 
 ## Trust choices
 
@@ -110,8 +110,8 @@ Initialize once at startup, before opening a connection or pool.
 
 ## Connection strings
 
-`MssqlConnectionConfig.fromConnectionString` understands `Encrypt`, but
-rejects `TrustServerCertificate`. Certificate trust is not a per-connection
+`MssqlConnectionConfig.fromConnectionString` understands `Encrypt`; a string
+without it uses `require`. It rejects `TrustServerCertificate`. Certificate trust is not a per-connection
 setting in this driver. Remove that key and express the decision through
 `MssqlRuntime.initialize`.
 
@@ -123,8 +123,8 @@ non-security keys that have no driver equivalent.
 
 | Platform | TLS | Trust source |
 |---|---|---|
-| Windows x64 | Included | Explicit PEM or system default paths |
-| Linux x64 | Included | Explicit PEM or system default paths |
+| Windows x64, arm64 | Included | Explicit PEM or system default paths |
+| Linux x64, arm64 | Included | Explicit PEM or system default paths |
 | macOS | Included | Explicit PEM or system default paths |
 | iOS | Included | Normally an application-installed PEM |
 | Android | Included | Normally an application-installed PEM |

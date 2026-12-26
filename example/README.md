@@ -13,10 +13,10 @@ Before running it, replace the placeholder connection settings in
 `lib/main.dart` with development credentials. The current UI contains a
 single action button; it does not collect credentials.
 
-The driver initializes its runtime automatically when the first connection is
-opened. Encryption defaults to `off`, so the current fixture uses plaintext.
-A real application that selects `require` or `strict` must initialize
-`MssqlRuntime` with an appropriate process-wide `MssqlTlsTrust` first.
+Sessions are encrypted by default. The fixture accepts any certificate through
+`MssqlTlsTrust.insecureNoVerification()` so it can reach a local development
+server. A real application must verify the server with a PEM bundle or
+`MssqlTlsTrust.system()`.
 
 From this directory:
 
@@ -25,7 +25,7 @@ flutter pub get
 flutter run
 ```
 
-Supported Flutter targets are Windows x64, Linux x64, macOS arm64/x86_64, iOS
+Supported Flutter targets are Windows x64/arm64, Linux x64/arm64, macOS arm64/x86_64, iOS
 arm64 device and arm64/x86_64 simulator, and Android arm64-v8a/x86_64. Web is
 not supported because the driver uses `dart:ffi` and packaged native
 libraries.

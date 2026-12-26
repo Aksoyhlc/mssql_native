@@ -14,7 +14,7 @@ Future<void> main(List<String> args) async {
         os != OS.macOS) {
       throw UnsupportedError(
         'mssql_native has no bundled library for ${os.name}. '
-        'Supported: Windows x64, Linux x64 (glibc 2.34+), macOS arm64/x64, '
+        'Supported: Windows x64/arm64, Linux x64/arm64 (glibc 2.34+), macOS arm64/x64, '
         'iOS device/simulator, Android arm64/x64. Web is not packaged — '
         'this package imports dart:ffi and dart:io.',
       );

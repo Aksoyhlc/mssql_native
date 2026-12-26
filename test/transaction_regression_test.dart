@@ -168,6 +168,211 @@ void main() {
     );
   }, skip: liveSkip);
 
+  group('a transaction the server rolled back', () {
+    late MssqlConnection connection;
+    const insert = 'INSERT INTO dbo.tx_lost_probe (id) VALUES (@id);';
+
+    Future<int> rows() async => (await connection.queryScalar<int>(
+      'SELECT COUNT(*) FROM dbo.tx_lost_probe',
+    ));
+
+    setUpAll(initializeLive);
+    tearDownAll(() => MssqlRuntime.instance.shutdown());
+    setUp(() async {
+      connection = await MssqlConnection.open(liveConfig());
+      await connection.execute(
+        'DROP TABLE IF EXISTS dbo.tx_lost_probe; '
+        'CREATE TABLE dbo.tx_lost_probe (id int NOT NULL PRIMARY KEY);',
+      );
+    });
+    tearDown(() async {
+      if (!connection.isClosed) {
+        await connection.execute('DROP TABLE IF EXISTS dbo.tx_lost_probe;');
+      }
+      await connection.close();
+    });
+
+    test('refuses writes after a caught failure', () async {
+      await expectLater(
+        connection.transaction<void>((tx) async {
+          await tx.execute(insert, parameters: {'id': 1});
+          await expectLater(
+            tx.execute(insert, parameters: {'id': 1}),
+            throwsA(isA<MssqlConstraintException>()),
+          );
+          expect(tx.isDoomed, isTrue);
+          await tx.execute(insert, parameters: {'id': 2});
+        }),
+        throwsStateError,
+      );
+      expect(await rows(), 0);
+      expect(await connection.queryScalar<int>('SELECT @@TRANCOUNT'), 0);
+    });
+
+    test('does not report success when the callback swallows it', () async {
+      await expectLater(
+        connection.transaction<void>((tx) async {
+          await tx.execute(insert, parameters: {'id': 1});
+          try {
+            await tx.execute(insert, parameters: {'id': 1});
+          } on MssqlException {
+            return;
+          }
+        }),
+        throwsStateError,
+      );
+      expect(await rows(), 0);
+    });
+
+    test('refuses a write already queued behind the failure', () async {
+      final tx = await connection.beginTransaction();
+      await tx.execute(insert, parameters: {'id': 1});
+      final failing = tx.execute(insert, parameters: {'id': 1});
+      final queued = tx.execute(insert, parameters: {'id': 2});
+      await Future.wait([
+        expectLater(failing, throwsA(isA<MssqlConstraintException>())),
+        expectLater(queued, throwsStateError),
+      ]);
+      await tx.rollback();
+      await tx.close();
+      expect(await rows(), 0);
+    });
+
+    test('refuses writes after a failed bulk copy and stream', () async {
+      for (final fail in <Future<void> Function(MssqlTransaction)>[
+        (tx) => tx.bulkInsert(
+          tableName: 'dbo.tx_lost_probe',
+          rows: <Map<String, Object?>>[
+            {'id': 5},
+            {'id': 5},
+          ],
+        ),
+        (tx) => tx.stream('SELECT 1; SELECT 1 / 0;').drain<void>(),
+      ]) {
+        final tx = await connection.beginTransaction();
+        await tx.execute(insert, parameters: {'id': 1});
+        await expectLater(fail(tx), throwsA(isA<MssqlException>()));
+        if (tx.isDoomed) {
+          await expectLater(
+            tx.execute(insert, parameters: {'id': 2}),
+            throwsStateError,
+          );
+        } else {
+          expect(await tx.queryScalar<int>('SELECT @@TRANCOUNT'), 1);
+        }
+        await tx.rollback();
+        await tx.close();
+        expect(await rows(), 0);
+      }
+    });
+
+    test('a stream left early never exposes later writes', () async {
+      final tx = await connection.beginTransaction();
+      await tx.execute(insert, parameters: {'id': 1});
+      await for (final _ in tx.stream(
+        'SELECT a.object_id FROM sys.all_objects a '
+        'CROSS JOIN sys.all_objects b',
+      )) {
+        break;
+      }
+      if (!tx.isDoomed) {
+        await tx.execute(insert, parameters: {'id': 2});
+      }
+      await tx.rollback();
+      await tx.close();
+      expect(await rows(), 0);
+    });
+
+    test('a cancelled statement never exposes later writes', () async {
+      final tx = await connection.beginTransaction();
+      await tx.execute(insert, parameters: {'id': 1});
+      final token = MssqlCancellationToken();
+      final slow = tx.execute(
+        "WAITFOR DELAY '00:00:10';",
+        cancellationToken: token,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      token.cancel();
+      await expectLater(slow, throwsA(isA<MssqlCancelledException>()));
+      if (!tx.isDoomed) {
+        await tx.execute(insert, parameters: {'id': 2});
+      }
+      try {
+        await tx.rollback();
+      } on MssqlException catch (_) {}
+      await tx.close();
+      final check = await MssqlConnection.open(liveConfig());
+      addTearDown(check.close);
+      expect(
+        await check.queryScalar<int>('SELECT COUNT(*) FROM dbo.tx_lost_probe'),
+        0,
+      );
+    });
+
+    test('a new transaction on the same connection works', () async {
+      final tx = await connection.beginTransaction(
+        isolationLevel: MssqlIsolationLevel.serializable,
+      );
+      await tx.execute(insert, parameters: {'id': 1});
+      await expectLater(
+        tx.execute(insert, parameters: {'id': 1}),
+        throwsA(isA<MssqlConstraintException>()),
+      );
+      await tx.rollback();
+      await tx.close();
+      await connection.transaction(
+        (next) => next.execute(insert, parameters: {'id': 3}),
+      );
+      expect(await rows(), 1);
+      expect(
+        await connection.queryScalar<int>(
+          'SELECT CAST(transaction_isolation_level AS int) '
+          'FROM sys.dm_exec_sessions WHERE session_id = @@SPID',
+        ),
+        2,
+      );
+    });
+
+    test('the pool gets its connection back clean', () async {
+      final pool = MssqlConnectionPool(
+        liveConfig(),
+        poolConfig: const MssqlPoolConfig(maximumSize: 1),
+      );
+      addTearDown(pool.close);
+      await expectLater(
+        pool.transaction<void>((tx) async {
+          await tx.execute(insert, parameters: {'id': 1});
+          try {
+            await tx.execute(insert, parameters: {'id': 1});
+          } on MssqlException catch (_) {}
+          await tx.execute(insert, parameters: {'id': 2});
+        }),
+        throwsStateError,
+      );
+      expect(await pool.session.queryScalar<int>('SELECT @@TRANCOUNT'), 0);
+      expect(await rows(), 0);
+    });
+
+    test('with xactAbort off a caught failure keeps it open', () async {
+      final tolerant = await MssqlConnection.open(
+        liveConfig().copyWith(
+          sessionOptions: const MssqlSessionOptions(xactAbort: false),
+        ),
+      );
+      addTearDown(tolerant.close);
+      await tolerant.transaction<void>((tx) async {
+        await tx.execute(insert, parameters: {'id': 1});
+        await expectLater(
+          tx.execute(insert, parameters: {'id': 1}),
+          throwsA(isA<MssqlConstraintException>()),
+        );
+        expect(tx.isDoomed, isFalse);
+        await tx.execute(insert, parameters: {'id': 2});
+      });
+      expect(await rows(), 2);
+    });
+  }, skip: liveSkip);
+
   group('the whole session surface works through the transaction handle', () {
     late MssqlConnection connection;
     setUpAll(initializeLive);

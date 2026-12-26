@@ -5,9 +5,20 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=scripts/freetds_source.sh
 source "$ROOT/scripts/freetds_source.sh"
 SOURCE="$(freetds_source "$ROOT")"
-BUILD_ROOT="$ROOT/.native-build/linux"
+case "$(uname -m)" in
+  x86_64)
+    BUILD_ROOT="$ROOT/.native-build/linux"
+    PAYLOAD="$ROOT/linux"
+    ;;
+  aarch64)
+    BUILD_ROOT="$ROOT/.native-build/linux-arm64"
+    PAYLOAD="$ROOT/linux/arm64"
+    ;;
+  *) echo "Unsupported machine: $(uname -m)" >&2; exit 2 ;;
+esac
+SHARED_INCLUDE="$ROOT/linux/vendor/freetds/include"
 FREETDS_BUILD="$BUILD_ROOT/freetds"
-FREETDS_PREFIX="$ROOT/linux/vendor/freetds"
+FREETDS_PREFIX="$PAYLOAD/vendor/freetds"
 BRIDGE_BUILD="$BUILD_ROOT/bridge"
 CONFIGURATION="${CONFIGURATION:-Release}"
 BUILD_FLUTTER=1
@@ -137,23 +148,29 @@ fi
 # builds do with their own prebuilt binaries.
 BRIDGE_LIB="$(find "$BRIDGE_BUILD" -maxdepth 2 -type f -name 'libmssql_native.so' | head -n 1)"
 [[ -n "$BRIDGE_LIB" ]] || { echo "libmssql_native.so was not built." >&2; exit 1; }
-mkdir -p "$ROOT/linux/lib"
-install -m 755 "$BRIDGE_LIB" "$ROOT/linux/lib/libmssql_native.so"
-strip --strip-unneeded "$ROOT/linux/lib/libmssql_native.so" 2>/dev/null || true
+mkdir -p "$PAYLOAD/lib"
+install -m 755 "$BRIDGE_LIB" "$PAYLOAD/lib/libmssql_native.so"
+strip --strip-unneeded "$PAYLOAD/lib/libmssql_native.so" 2>/dev/null || true
 # The staged FreeTDS is called libsybdb.so.5 next to the handler, and the
 # handler finds it through $ORIGIN. Both have to be true or the package loads
 # on the maintainer's machine and nowhere else.
-readelf -d "$ROOT/linux/lib/libmssql_native.so" | grep -q 'NEEDED.*libsybdb.so.5' \
+readelf -d "$PAYLOAD/lib/libmssql_native.so" | grep -q 'NEEDED.*libsybdb.so.5' \
   || { echo "The handler does not depend on libsybdb.so.5." >&2; exit 1; }
-readelf -d "$ROOT/linux/lib/libmssql_native.so" | grep -qE 'R(UN)?PATH.*\$ORIGIN' \
+readelf -d "$PAYLOAD/lib/libmssql_native.so" | grep -qE 'R(UN)?PATH.*\$ORIGIN' \
   || { echo "The handler has no \$ORIGIN runpath." >&2; exit 1; }
-printf 'SIZE libmssql_native %10s bytes\n' "$(stat -c%s "$ROOT/linux/lib/libmssql_native.so")"
+printf 'SIZE libmssql_native %10s bytes\n' "$(stat -c%s "$PAYLOAD/lib/libmssql_native.so")"
 
 # Flutter rebuilds the handler separately; carry the actual FreeTDS capability
 # with the staged library instead of letting that build fall back to OFF.
 printf '# Generated alongside the staged FreeTDS library; keep with its binaries.\nset(MSSQL_NATIVE_HAS_TLS %s)\n' \
   "$([[ $WITH_OPENSSL -eq 1 ]] && echo ON || echo OFF)" \
   > "$FREETDS_PREFIX/freetds_features.cmake"
+
+if [[ "$FREETDS_PREFIX/include" != "$SHARED_INCLUDE" ]]; then
+  diff -r "$SHARED_INCLUDE" "$FREETDS_PREFIX/include" \
+    || { echo "The FreeTDS headers differ from linux/vendor/freetds/include." >&2; exit 1; }
+  rm -rf "$FREETDS_PREFIX/include"
+fi
 
 if [[ $BUILD_FLUTTER -eq 1 ]]; then
   command -v flutter >/dev/null || { echo "Flutter is not installed; native libraries were built successfully. Use --no-flutter to suppress this check." >&2; exit 1; }
@@ -176,5 +193,5 @@ if [[ $BUILD_FLUTTER -eq 1 ]]; then
 fi
 
 python3 "$ROOT/tool/verify_binary_paths.py" \
-  "$ROOT/linux/lib" "$ROOT/linux/vendor/freetds/lib"
+  "$PAYLOAD/lib" "$PAYLOAD/vendor/freetds/lib"
 echo "Linux FreeTDS and handler library build completed."

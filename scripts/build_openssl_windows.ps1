@@ -1,4 +1,5 @@
 param(
+  [ValidateSet('x64','arm64')] [string]$Architecture = 'x64',
   [string]$Prefix = '',
   [switch]$Clean
 )
@@ -6,12 +7,16 @@ param(
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
 $Version = '3.5.8'
-$Build = Join-Path $Root '.native-build\openssl\windows-x64'
+$Build = Join-Path $Root ".native-build\openssl\windows-$Architecture"
+$Target = if ($Architecture -eq 'arm64') { 'VC-WIN64-ARM' } else { 'VC-WIN64A' }
+[string[]]$ExtraFlags = @()
+if ($Architecture -eq 'arm64') { $ExtraFlags += '/Gs4096' }
 $Stage = Join-Path $Build 'stage'
 $LogicalPrefix = 'C:\mssql-native\openssl'
 
 if ([string]::IsNullOrWhiteSpace($Prefix)) {
-  $Prefix = Join-Path $Root '.native-build\openssl\windows-prefix'
+  $PrefixName = if ($Architecture -eq 'arm64') { 'windows-prefix-arm64' } else { 'windows-prefix' }
+  $Prefix = Join-Path $Root ".native-build\openssl\$PrefixName"
 }
 
 # Reuse an already-built prefix unless a clean rebuild was asked for. OpenSSL
@@ -55,7 +60,7 @@ foreach ($Command in @('perl.exe', 'nmake.exe', 'cl.exe')) {
         throw "perl.exe is required: OpenSSL's Configure is a Perl script. Install Strawberry Perl (choco install strawberryperl -y) and restart the runner service so it sees the new PATH."
       }
       default {
-        throw "$Command is required. Run from an x64 Visual Studio developer shell."
+        throw "$Command is required. Run from a Visual Studio developer shell that targets $Architecture."
       }
     }
   }
@@ -68,12 +73,12 @@ New-Item -ItemType Directory -Force -Path $Build, $Stage, $Prefix | Out-Null
 Push-Location $Build
 try {
   $env:SOURCE_DATE_EPOCH = if ($env:SOURCE_DATE_EPOCH) { $env:SOURCE_DATE_EPOCH } else { '0' }
-  & perl.exe (Join-Path $Source 'Configure') VC-WIN64A `
+  & perl.exe (Join-Path $Source 'Configure') $Target `
     "--prefix=$LogicalPrefix" --libdir=lib `
     '--openssldir=C:\ProgramData\mssql-native\ssl' `
     no-shared no-tests no-apps no-docs no-makedepend no-asm `
     no-legacy no-engine no-async no-comp no-dtls no-ssl3 `
-    no-weak-ssl-ciphers no-ui-console /Brepro
+    no-weak-ssl-ciphers no-ui-console /Brepro @ExtraFlags
   if ($LASTEXITCODE -ne 0) { throw "OpenSSL configure failed with exit code $LASTEXITCODE" }
 
   & nmake.exe build_libs
@@ -100,4 +105,4 @@ Copy-Item (Join-Path $Installed 'include') $Prefix -Recurse -Force
 New-Item -ItemType Directory -Force -Path (Join-Path $Prefix 'lib') | Out-Null
 Copy-Item (Join-Path $Installed 'lib\libcrypto.lib') (Join-Path $Prefix 'lib\libcrypto.lib') -Force
 Copy-Item (Join-Path $Installed 'lib\libssl.lib') (Join-Path $Prefix 'lib\libssl.lib') -Force
-Write-Host "OpenSSL $Version staged for Windows x64 at $Prefix (static, /MT)." -ForegroundColor Green
+Write-Host "OpenSSL $Version staged for Windows $Architecture at $Prefix (static, /MT)." -ForegroundColor Green

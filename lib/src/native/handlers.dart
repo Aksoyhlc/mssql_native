@@ -142,7 +142,7 @@ class Handlers {
   /// the build script configured FreeTDS; nothing at runtime can tell.
   final int Function() hasTls;
 
-  /// Sets `FREETDSCONF` for the process, which is the only route to the
+  /// Points FreeTDS at a `freetds.conf` for the process, which is the only route to the
   /// certificate-trust settings.
   final int Function(Pointer<Utf8>) setConfigPath;
 

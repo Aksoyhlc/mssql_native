@@ -157,8 +157,10 @@ the file this package stages for that platform:
 | --- | --- |
 | macOS | `darwin/lib/<arch>/libsybdb.dylib` |
 | iOS | `darwin/mssql_native/Frameworks/sybdb.xcframework` |
-| Linux | `linux/vendor/freetds/lib/libsybdb.so.5` |
-| Windows | `windows/vendor/freetds/bin/sybdb.dll` |
+| Linux x64 | `linux/vendor/freetds/lib/libsybdb.so.5.1.0` |
+| Linux arm64 | `linux/arm64/vendor/freetds/lib/libsybdb.so.5.1.0` |
+| Windows x64 | `windows/vendor/freetds/bin/sybdb.dll` |
+| Windows arm64 | `windows/arm64/vendor/freetds/bin/sybdb.dll` |
 | Android | `android/src/main/jniLibs/<abi>/libsybdb.so` |
 
 Nothing else in this package needs to change: the Dart side resolves the

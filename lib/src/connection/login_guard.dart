@@ -49,7 +49,7 @@ void ensureTransportIsTrusted(
   }
   if (runtime.tlsTrust != null) return;
   throw MssqlTlsException(
-    'This connection asks for encryption (${config.encryption.name}) but '
+    'This connection is encrypted (${config.encryption.name}) but '
     'the process has no certificate trust configured, so FreeTDS would '
     'encrypt the session and then accept any certificate the server '
     'presented. Decide once, before the first connection:\n'

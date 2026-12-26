@@ -24,6 +24,7 @@ private `lib/src` symbol or invent an API from older documentation.
 import 'package:mssql_native/mssql_native.dart';
 
 Future<List<MssqlRow>> activeProducts() async {
+  await MssqlRuntime.instance.initialize(tls: const MssqlTlsTrust.system());
   final connection = await MssqlConnection.connect(
     host: 'sql.example.com',
     database: 'warehouse',
@@ -58,9 +59,14 @@ credentials, SQL literals, and parameter values out of logs and use
 
 ## Preserve driver invariants
 
-- Plaintext is the default. Before opening a connection with `require` or
-  `strict`, initialize one process-wide `MssqlTlsTrust`; missing trust fails
-  closed.
+- `MssqlEncryption.require` is the default. Initialize one process-wide
+  `MssqlTlsTrust` before the first connection; missing trust fails closed.
+- After a failed statement check `tx.isDoomed`; with the default `XACT_ABORT ON`
+  the server has already rolled the transaction back and the driver refuses
+  further work on it.
+- Sessions log in with `QUOTED_IDENTIFIER ON` (since 0.2.0): write SQL strings
+  in single quotes. Change SET options through `MssqlSessionOptions`, not with
+  ad hoc `SET` statements on a pooled session.
 - Use `MssqlValue` or `MssqlParameter` for typed nulls, sizes, precision,
   direction, or other explicit SQL metadata.
 - Treat `mayHaveRun` as part of connection-failure handling. When it is true,

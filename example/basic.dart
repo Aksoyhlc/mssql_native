@@ -1,7 +1,7 @@
 import 'package:mssql_native/mssql_native.dart';
 
 Future<void> main() async {
-  await MssqlRuntime.instance.initialize();
+  await MssqlRuntime.instance.initialize(tls: const MssqlTlsTrust.system());
 
   final connection = await MssqlConnection.connect(
     host: 'sql.example.com',

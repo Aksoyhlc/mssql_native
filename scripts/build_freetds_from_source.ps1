@@ -1,7 +1,8 @@
 param(
+  [ValidateSet('x64','arm64')] [string]$Architecture = 'x64',
   [string]$Source = '',
   [string]$BuildDirectory = '',
-  [string]$Generator = 'Visual Studio 17 2022',
+  [string]$Generator = '',
   [switch]$Clean,
   [switch]$WithOpenSsl,
   [string]$OpenSslRoot = '',
@@ -47,7 +48,8 @@ if ($Have -ne $Fingerprint) {
 Copy-Item $FreetdsPatch (Join-Path $BundledSource 'src\dblib\bcp.c') -Force
 
 if ([string]::IsNullOrWhiteSpace($IconvRoot)) {
-  $IconvRoot = Join-Path $Root 'native\vendor\win-iconv'
+  $IconvName = if ($Architecture -eq 'arm64') { 'win-iconv-arm64' } else { 'win-iconv' }
+  $IconvRoot = Join-Path $Root "native\vendor\$IconvName"
 }
 
 if ([string]::IsNullOrWhiteSpace($Source)) {
@@ -59,7 +61,7 @@ if (-not (Test-Path (Join-Path $Source 'CMakeLists.txt'))) {
 $Source = (Resolve-Path $Source).Path
 
 if ([string]::IsNullOrWhiteSpace($BuildDirectory)) {
-  $BuildDirectory = Join-Path $Root '.native-build\freetds-1.5.16-x64'
+  $BuildDirectory = Join-Path $Root ".native-build\freetds-1.5.16-$Architecture"
 }
 if ($Clean -and (Test-Path $BuildDirectory)) {
   Remove-Item $BuildDirectory -Recurse -Force
@@ -90,8 +92,6 @@ if ((Test-Path $IconvLibSrc) -and (Test-Path $IconvHdrSrc)) {
 $CmakeArgs = @(
   '-S', $Source,
   '-B', $BuildDirectory,
-  '-G', $Generator,
-  '-A', 'x64',
   '-DCMAKE_BUILD_TYPE=Release',
   # A system OpenSSL must not be able to substitute for the pinned one. CMake's
   # FindOpenSSL needs a library per configuration, and when it cannot find a
@@ -118,7 +118,7 @@ $CmakeArgs = @(
   # name. A second, overlapping /pathmap for the source tree was tried and
   # removed: MSVC did not apply either map on the hosted runner, and one
   # unambiguous map is what the working configuration used.
-  "/DCMAKE_C_FLAGS_RELEASE=/O2 /Ob2 /DNDEBUG /Brepro /pathmap:$Root=.",
+  "-DCMAKE_C_FLAGS_RELEASE=/O2 /Ob2 /DNDEBUG /Brepro /pathmap:$Root=.",
   '-DENABLE_KRB5=OFF',
   '-DENABLE_ODBC_MARS=OFF',
   '-DENABLE_MSDBLIB=ON'
@@ -159,6 +159,10 @@ if ($WithOpenSsl) {
 }
 
 Write-Host "Configuring bundled FreeTDS from: $Source" -ForegroundColor Cyan
+if ($Generator) { $CmakeArgs += @('-G', $Generator) }
+if ($Generator -ne 'Ninja') {
+  $CmakeArgs += @('-A', $(if ($Architecture -eq 'arm64') { 'ARM64' } else { 'x64' }))
+}
 & cmake @CmakeArgs
 if ($LASTEXITCODE -ne 0) {
   # CMake caches probe results, so a configure that failed leaves those answers
@@ -245,24 +249,25 @@ This means the configure-time link probe against OPENSSL_LIBRARIES failed; the d
   Write-Host "OpenSSL probes detected: BIO_get_data, RSA_get0_key, ASN1_STRING_get0_data, SSL_set_alpn_protos" -ForegroundColor Green
 }
 
-& cmake --build $BuildDirectory --config Release --target sybdb -- /m
+& cmake --build $BuildDirectory --config Release --target sybdb --parallel
 if ($LASTEXITCODE -ne 0) { throw "FreeTDS build failed with exit code $LASTEXITCODE" }
 
 $Dll = Get-ChildItem $BuildDirectory -Recurse -Filter 'sybdb.dll' |
-  Where-Object { $_.FullName -match '[\\/]Release[\\/]' } |
+  Where-Object { $Generator -eq 'Ninja' -or $_.FullName -match '[\\/]Release[\\/]' } |
   Select-Object -First 1
 $Lib = Get-ChildItem $BuildDirectory -Recurse -Filter 'sybdb.lib' |
-  Where-Object { $_.FullName -match '[\\/]Release[\\/]' } |
+  Where-Object { $Generator -eq 'Ninja' -or $_.FullName -match '[\\/]Release[\\/]' } |
   Select-Object -First 1
 if (-not $Dll -or -not $Lib) {
   throw 'FreeTDS build completed but sybdb.dll/sybdb.lib could not be located.'
 }
 
-$Vendor = Join-Path $Root 'windows\vendor\freetds'
-$Include = Join-Path $Vendor 'include'
+$Payload = if ($Architecture -eq 'arm64') { Join-Path $Root 'windows\arm64' } else { Join-Path $Root 'windows' }
+$Vendor = Join-Path $Payload 'vendor\freetds'
+$Include = Join-Path $Root 'windows\vendor\freetds\include'
 $Bin = Join-Path $Vendor 'bin'
 $LibDir = Join-Path $Vendor 'lib'
-$Licenses = Join-Path $Vendor 'licenses'
+$Licenses = Join-Path $Root 'windows\vendor\freetds\licenses'
 
 foreach ($Dir in @($Include, $Bin, $LibDir, $Licenses)) {
   New-Item -ItemType Directory -Force -Path $Dir | Out-Null
@@ -275,14 +280,22 @@ foreach ($Dir in @($Include, $Bin, $LibDir, $Licenses)) {
 Get-ChildItem $Bin -Filter '*.dll' -ErrorAction SilentlyContinue |
   Remove-Item -Force
 
-# Recreate headers so stale generated files cannot survive an upgrade.
-Get-ChildItem $Include -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
-Copy-Item (Join-Path $Source 'include\*') $Include -Recurse -Force
-
-# FreeTDS CMake generates public headers such as tds_sysdep_public.h here.
 $GeneratedInclude = Join-Path $BuildDirectory 'include'
-if (Test-Path $GeneratedInclude) {
-  Copy-Item (Join-Path $GeneratedInclude '*') $Include -Recurse -Force
+if ($Architecture -eq 'x64') {
+  # Recreate headers so stale generated files cannot survive an upgrade.
+  Get-ChildItem $Include -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
+  Copy-Item (Join-Path $Source 'include\*') $Include -Recurse -Force
+
+  # FreeTDS CMake generates public headers such as tds_sysdep_public.h here.
+  if (Test-Path $GeneratedInclude) {
+    Copy-Item (Join-Path $GeneratedInclude '*') $Include -Recurse -Force
+  }
+} else {
+  $SharedHeader = Join-Path $Include 'tds_sysdep_public.h'
+  if (-not (Test-Path $SharedHeader)) { throw 'Build x64 first: arm64 shares its FreeTDS headers.' }
+  $Shared = (Get-Content $SharedHeader -Raw).Replace("`r", '')
+  $Generated = (Get-Content (Join-Path $GeneratedInclude 'tds_sysdep_public.h') -Raw).Replace("`r", '')
+  if ($Shared -ne $Generated) { throw 'The generated FreeTDS header differs from windows\vendor\freetds\include.' }
 }
 if (-not (Test-Path (Join-Path $Include 'tds_sysdep_public.h'))) {
   throw 'Generated public header tds_sysdep_public.h was not found after the build.'
@@ -322,7 +335,7 @@ foreach ($LicenseName in @('COPYING.txt', 'COPYING_LIB.txt')) {
   }
 }
 
-& "$PSScriptRoot\verify_freetds.ps1"
+& "$PSScriptRoot\verify_freetds.ps1" -Architecture $Architecture
 Write-Host 'FreeTDS 1.5.16 DB-Library staged successfully.' -ForegroundColor Green
 if ($WithOpenSsl) {
   # A build that quietly lost OpenSSL connects happily and never encrypts,

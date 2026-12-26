@@ -25,6 +25,15 @@ void registerUnusedAnchors(
   }
 }
 
+String? desktopPayload(OS os, Architecture architecture) =>
+    switch ((os, architecture)) {
+      (OS.linux, Architecture.x64) => 'linux/',
+      (OS.linux, Architecture.arm64) => 'linux/arm64/',
+      (OS.windows, Architecture.x64) => 'windows/',
+      (OS.windows, Architecture.arm64) => 'windows/arm64/',
+      _ => null,
+    };
+
 Future<void> prepareDesktop(BuildInput input, BuildOutputBuilder output) async {
   final os = input.config.code.targetOS;
   final architecture = input.config.code.targetArchitecture;
@@ -35,18 +44,21 @@ Future<void> prepareDesktop(BuildInput input, BuildOutputBuilder output) async {
     registerUnusedAnchors(input, output, assets: const []);
     return;
   }
-  if ((os != OS.linux && os != OS.windows) ||
-      architecture != Architecture.x64) {
+  final payload = desktopPayload(os, architecture);
+  if (payload == null) {
     throw UnsupportedError(
       'mssql_native has no bundled desktop library for '
-      '${os.name}/${architecture.name}. Supported: Linux x64 (glibc 2.34+), '
-      'Windows x64, macOS arm64/x64.',
+      '${os.name}/${architecture.name}. Supported: Linux x64/arm64 '
+      '(glibc 2.34+), Windows x64/arm64, macOS arm64/x64.',
     );
   }
 
   await Directory.fromUri(input.outputDirectory).create(recursive: true);
   final platform = os == OS.windows ? 'windows' : 'linux';
-  final vendor = input.packageRoot.resolve('$platform/vendor/freetds/');
+  final vendor = input.packageRoot.resolve('${payload}vendor/freetds/');
+  final headers = input.packageRoot.resolve(
+    '$platform/vendor/freetds/include/',
+  );
   final features = vendor.resolve('freetds_features.cmake');
   output.dependencies.add(features);
   final metadata = await File.fromUri(features).readAsString();
@@ -93,8 +105,8 @@ Future<void> prepareDesktop(BuildInput input, BuildOutputBuilder output) async {
   // misreport.
   final prebuilt = input.packageRoot.resolve(
     os == OS.windows
-        ? 'windows/bin/mssql_native.dll'
-        : 'linux/lib/libmssql_native.so',
+        ? '${payload}bin/mssql_native.dll'
+        : '${payload}lib/libmssql_native.so',
   );
   final prebuiltFile = File.fromUri(prebuilt);
   if (match.group(1) == 'ON' && await prebuiltFile.exists()) {
@@ -132,9 +144,7 @@ Future<void> prepareDesktop(BuildInput input, BuildOutputBuilder output) async {
     linkModePreference: LinkModePreference.dynamic,
   );
   // Include every staged header, including the generated platform header.
-  await for (final file in Directory.fromUri(
-    vendor.resolve('include/'),
-  ).list(recursive: true)) {
+  await for (final file in Directory.fromUri(headers).list(recursive: true)) {
     if (file is File) output.dependencies.add(file.uri);
   }
   output.dependencies.add(

@@ -47,10 +47,9 @@ abstract final class MssqlDefaults {
 
   /// Encryption for the whole session, not just the login packet.
   ///
-  /// Plaintext is the default. Applications that require transport encryption
-  /// opt in with [MssqlEncryption.require] or [MssqlEncryption.strict] and
-  /// configure process-wide certificate trust before opening a connection.
-  static const MssqlEncryption encryption = MssqlEncryption.off;
+  /// Certificate trust must be configured through `MssqlRuntime.initialize`
+  /// before the first connection; without it the connection is refused.
+  static const MssqlEncryption encryption = MssqlEncryption.require;
 
   /// How `DECIMAL`, `NUMERIC` and `MONEY` reach Dart.
   static const MssqlDecimalMode decimalMode = MssqlDecimalMode.exact;
@@ -764,13 +763,6 @@ _Endpoint _parseEndpoint(String source) {
 }
 
 MssqlEncryption _parseEncryption(String? value) {
-  // An absent Encrypt means off, matching MssqlDefaults.encryption.
-  //
-  // This differs from modern SqlClient, which defaults Encrypt to true.
-  // Matching it would make a string with no Encrypt key demand a configured
-  // trust store, turning the common local and intranet case into an error.
-  // Transport encryption is opt-in: Encrypt=true or MssqlEncryption.require,
-  // with trust configured through MssqlRuntime.initialize(tls: ...).
   if (value == null) return MssqlDefaults.encryption;
   return switch (value.trim().toLowerCase()) {
     // SqlClient's true means "encrypt the session" (require here); optional

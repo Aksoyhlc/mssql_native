@@ -19,6 +19,9 @@ class _DriverExampleState extends State<DriverExample> {
     setState(() => _status = 'Connecting...');
     MssqlConnection? connection;
     try {
+      await MssqlRuntime.instance.initialize(
+        tls: const MssqlTlsTrust.insecureNoVerification(),
+      );
       connection = await MssqlConnection.connect(
         host: '127.0.0.1',
         database: 'mssql_native_test',

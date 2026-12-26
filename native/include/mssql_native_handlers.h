@@ -47,7 +47,8 @@ MSSQL_NATIVE_EXPORT int32_t mssql_native_handlers_abi(void);
 // connection that asked for encryption it could never get.
 MSSQL_NATIVE_EXPORT int32_t mssql_native_handlers_has_tls(void);
 
-// Points FreeTDS at a freetds.conf, by setting FREETDSCONF for the process.
+// Points FreeTDS at a freetds.conf, through FREETDSCONF or, on Windows,
+// dbsetifile().
 //
 // Certificate trust - `ca file`, `crl file`, `check certificate hostname` - can
 // only be configured through that file. dbsetlname reaches exactly one TLS

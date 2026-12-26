@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0
+
+* Breaking: connections are encrypted by default (`MssqlEncryption.require`), including connection strings without `Encrypt`. Configure trust once with `MssqlRuntime.instance.initialize(tls: ...)`, or pass `MssqlEncryption.off` for plaintext.
+* Breaking: a transaction the server rolled back after a failed statement refuses every later statement and the commit with a `StateError`. Previously those statements ran outside the transaction and stayed committed. `MssqlTransaction.isDoomed` reports the state.
+* Fixed Windows ignoring a certificate trust setting changed after `shutdown()`, which could accept a certificate the new setting rejects.
+* Added Linux arm64 and Windows arm64.
+
 ## 0.2.0
 
 * Fixed SQL Server error 1934 by enabling required session SET options.

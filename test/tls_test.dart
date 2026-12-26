@@ -54,7 +54,7 @@ void main() {
       expect(MssqlRuntime.instance.supportsTls, isA<bool>());
     });
 
-    test('the default is an unencrypted session', () async {
+    test('off leaves the session unencrypted', () async {
       final conn = await MssqlConnection.open(config(MssqlEncryption.off));
       addTearDown(conn.close);
       expect(await encryptOption(conn), 'FALSE');
@@ -210,6 +210,32 @@ CREATE TABLE dbo.tls_bulk (id INT NOT NULL, label NVARCHAR(40) NULL);
         addTearDown(conn.close);
         expect(await encryptOption(conn), 'TRUE');
         expect((await conn.querySingle('SELECT 1 AS ok'))['ok'], 1);
+      },
+    );
+
+    test(
+      'the default needs trust, then encrypts and verifies the session',
+      () async {
+        final defaults = MssqlConnectionConfig(
+          host: config(MssqlEncryption.off).host,
+          port: config(MssqlEncryption.off).port,
+          database: config(MssqlEncryption.off).database,
+          username: config(MssqlEncryption.off).username,
+          password: config(MssqlEncryption.off).password,
+        );
+        await MssqlRuntime.instance.shutdown();
+        await expectLater(
+          MssqlConnection.open(defaults),
+          throwsA(isA<MssqlTlsException>()),
+        );
+        await MssqlRuntime.instance.initialize(
+          bridgePath: _e('MSSQL_NATIVE_BRIDGE'),
+          sybdbPath: _e('MSSQL_NATIVE_SYBDB'),
+          tls: MssqlTlsTrust(certificateAuthorityFile: caFile!),
+        );
+        final conn = await MssqlConnection.open(defaults);
+        addTearDown(conn.close);
+        expect(await encryptOption(conn), 'TRUE');
       },
     );
 

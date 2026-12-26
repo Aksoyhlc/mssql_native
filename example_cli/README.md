@@ -1,7 +1,7 @@
 # Standalone Dart CLI
 
 Requires Dart 3.10+; Flutter is not required. Supported desktop targets:
-Linux x64 (glibc 2.34+), Windows x64, macOS arm64/x64.
+Linux x64/arm64 (glibc 2.34+), Windows x64/arm64, macOS arm64/x64.
 
 From this directory:
 
@@ -40,7 +40,7 @@ supplies its Linux toolchain.
 From the repository root:
 
 ```sh
-docker build --platform linux/amd64 -f example_cli/Dockerfile -t mssql-cli .
+docker build --platform linux/amd64 -f example_cli/Dockerfile -t mssql-cli .   # or linux/arm64
 docker run --rm --env-file /path/to/database.env mssql-cli
 ```
 

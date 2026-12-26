@@ -19,8 +19,15 @@ build/
 *.la
 *.pdb
 native/vendor/libressl/
+native/vendor/win-iconv/
+native/vendor/win-iconv-arm64/
 linux/vendor/freetds/lib/*.a
 linux/vendor/freetds/lib/libct.so*
+linux/arm64/vendor/freetds/lib/*.a
+linux/arm64/vendor/freetds/lib/libct.so*
+linux/arm64/vendor/freetds/etc/
+linux/arm64/vendor/freetds/share/
+linux/arm64/vendor/freetds/bin/
 darwin/vendor/freetds/lib/
 */vendor/freetds/etc/
 */vendor/freetds/share/

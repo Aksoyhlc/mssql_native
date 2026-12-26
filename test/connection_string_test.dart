@@ -260,7 +260,7 @@ void main() {
       expect(of('strict'), MssqlEncryption.strict);
       expect(of('optional'), MssqlEncryption.request);
       expect(of('false'), MssqlEncryption.off);
-      expect(parse(basic).encryption, MssqlEncryption.off);
+      expect(parse(basic).encryption, MssqlEncryption.require);
     });
 
     test('an Encrypt value nobody defines is refused', () {

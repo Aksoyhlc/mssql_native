@@ -37,8 +37,9 @@ final fromString = await MssqlConnection.connectString(
 ```
 
 `MssqlRuntime.instance.initialize()` is called for you by `open` if needed.
-The default connection is plaintext. An explicitly encrypted connection needs
-process-wide certificate trust and refuses to open without it.
+The default connection is encrypted. It needs process-wide certificate trust,
+so call `initialize(tls: ...)` yourself first; without it the connection
+refuses to open.
 
 ### Windows authentication
 
@@ -93,14 +94,41 @@ Every default lives in `MssqlDefaults` and nowhere else, so the answer to
 | `loginTimeout` | 10 seconds |
 | `defaultQueryTimeout` | 30 seconds, overridable per operation |
 | `decimalMode` | `MssqlDecimalMode.exact` |
-| `encryption` | `MssqlEncryption.off` |
+| `encryption` | `MssqlEncryption.require` |
 | `sessionOptions` | `MssqlSessionOptions.ansi` |
 | Certificate trust | none until `initialize(tls: ...)` says so |
 | Retry | `MssqlRetryPolicy.never` |
 | Pool | min 0, max 2, acquire 15s, idle 5min, grace 0 |
 
 `decimalMode` is exact by default. Encryption is independent and defaults to
-plaintext; opt into `MssqlEncryption.require` or `strict` when needed.
+`require`; plaintext is an explicit `MssqlEncryption.off`.
+
+### Session options
+
+`MssqlSessionOptions` holds the SET options sent at login and again after a
+reconnect.
+
+| Field | Default |
+|---|---|
+| `quotedIdentifier`, `ansiNulls`, `ansiPadding`, `ansiWarnings`, `concatNullYieldsNull`, `arithAbort` | on |
+| `numericRoundAbort` | off |
+| `xactAbort` | on — a run-time error rolls the whole transaction back; the driver then refuses further work on it |
+| `textSize` | 2147483647 |
+| `lockTimeout` | null — wait indefinitely; `Duration.zero` fails immediately |
+| `deadlockPriority` | null — the server's default |
+| `isolation` | `MssqlIsolationLevel.baseline`, which is `READ COMMITTED` |
+| `initSql` | empty; statements run after the options above |
+
+Writing to a table with a filtered index, an indexed view or an index on a
+computed column needs the first six on and `numericRoundAbort` off; otherwise
+the server answers with error 1934.
+
+`MssqlSessionOptions.legacy` is the behaviour before 0.2.0: it turns
+`quotedIdentifier`, `ansiPadding` and `concatNullYieldsNull` off.
+
+`initSql` fails the login when a statement fails, leaves a transaction open or
+turns `NOCOUNT` on. Session options are not connection-string keys; pass
+`sessionOptions` to `MssqlConnectionConfig.fromConnectionString` instead.
 
 ### Connection strings
 
@@ -117,10 +145,9 @@ ignored, with the usual synonyms. Nothing is ignored:
   Encryption Setting`, `HostNameInCertificate`.
 * A key with no meaning here is also refused, unless you pass
   `onUnsupportedKeys`, which is you saying "tell me about those and carry on".
-* `Encrypt` absent means `off`, matching `MssqlDefaults.encryption`. This is
-  deliberately unlike modern SqlClient, which defaults it to `true`: encryption
-  is opt-in here, so say `Encrypt=true` (or pass `MssqlEncryption.require`) and
-  configure trust through `MssqlRuntime.initialize(tls: ...)`.
+* `Encrypt` absent means `require`, matching `MssqlDefaults.encryption` and
+  modern SqlClient. Configure trust through `MssqlRuntime.initialize(tls: ...)`,
+  or say `Encrypt=false` for plaintext.
 * A named instance (`Server=host\SQLEXPRESS`) is refused: the driver does not
   resolve named instances through SQL Browser. Give `Server=host,1433`.
 

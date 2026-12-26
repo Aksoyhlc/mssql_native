@@ -88,14 +88,19 @@ See [README · Deployment](../README.md#deployment).
 Nested work uses savepoints. A connection loss while waiting for `COMMIT`
 raises `MssqlUnknownCommitOutcomeException`; the transaction is not retried.
 
+After any failure inside a transaction the connection reads `@@TRANCOUNT` before
+it releases the operation gate. If the server already rolled the transaction
+back, or the count cannot be read, every later command, including one already
+queued, is refused instead of running outside the transaction.
+
 ## TLS configuration
 
 Encryption is a connection setting; certificate trust is process-wide and is
 configured once through `MssqlRuntime.initialize` before connections open. A
 conflicting later configuration is refused.
 
-`MssqlEncryption.require` and `strict` fail before login when no trust
-decision exists. Verified and explicitly unverified TLS remain distinct
+`MssqlEncryption.require`, the default, and `strict` fail before login when no
+trust decision exists. Verified and explicitly unverified TLS remain distinct
 choices. See [TLS](TLS.md).
 
 ## Values and character conversion
@@ -150,7 +155,7 @@ retain the recovery signal.
 | Bulk value binding | `lib/src/connection/bulk_binder.dart` |
 | Login and TLS guards | `lib/src/connection/login_guard.dart` |
 | Pool leasing | `lib/src/connection_pool.dart` |
-| Transactions and savepoints | `lib/src/transaction.dart` |
+| Transactions and savepoints | `lib/src/transaction.dart`, `lib/src/connection/transaction_health.dart` |
 | Runtime and TLS setup | `lib/src/runtime.dart`, `lib/src/models/config.dart` |
 | Worker protocol | `lib/src/native/worker.dart` |
 | Native callback recording | `native/src/handlers.c` |

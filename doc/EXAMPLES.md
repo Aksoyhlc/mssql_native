@@ -34,7 +34,9 @@ initialized, connections are opened and closed, the runtime is shut down.
 import 'package:mssql_native/mssql_native.dart';
 
 Future<void> main() async {
-  await MssqlRuntime.instance.initialize();
+  await MssqlRuntime.instance.initialize(
+    tls: const MssqlTlsTrust(certificateAuthorityFile: '/etc/ssl/corp-ca.pem'),
+  );
 
   final connection = await MssqlConnection.connect(
     host: '192.168.1.20',
@@ -51,9 +53,10 @@ Future<void> main() async {
 }
 ```
 
-`encryption` defaults to `MssqlEncryption.off`, so this connection is
-plaintext. To require verified TLS, select `MssqlEncryption.require` or
-`strict` and initialize the runtime with an `MssqlTlsTrust`.
+`encryption` defaults to `MssqlEncryption.require`, so the runtime needs an
+`MssqlTlsTrust` before the first connection. For a development server with a
+self-signed certificate use `MssqlTlsTrust.insecureNoVerification()`; for
+plaintext pass `encryption: MssqlEncryption.off`.
 
 ### 0.2 The three ways in are one way in
 
@@ -127,8 +130,8 @@ attempted, with the domain login named as the alternative.
 | `clientCharset` | `UTF-8` | |
 | `tdsVersion` | `7.4` | |
 | `decimalMode` | `MssqlDecimalMode.exact` | `DECIMAL`/`MONEY` arrive as `MssqlDecimal`, not rounded `double` |
-| `encryption` | `MssqlEncryption.off` | choose `require` or `strict` for encrypted sessions |
-| certificate trust | none until `initialize(tls: …)` | |
+| `encryption` | `MssqlEncryption.require` | `off` is plaintext after the login packet |
+| certificate trust | none until `initialize(tls: …)` | a connection is refused without it |
 | retry | `MssqlRetryPolicy.never` | |
 | pool | min 0, max 2, acquire 15 s, idle 5 min | small on purpose |
 
@@ -435,7 +438,9 @@ the question code asks before opening one of its own.
 
 A reversible step inside a transaction is a savepoint. The callback runs in
 the transaction; when it throws, the driver rolls back to the savepoint and
-rethrows, so the outer work survives:
+rethrows, so the outer work survives. This needs a connection opened with
+`MssqlSessionOptions(xactAbort: false)`: under the default, SQL Server rolls the
+whole transaction back on the first failed statement.
 
 ```dart
 await connection.transaction((tx) async {
@@ -445,12 +450,12 @@ await connection.transaction((tx) async {
   );
 
   try {
-    await tx.savepoint((inner) async {
-      await inner.execute(
+    await tx.savepoint(() async {
+      await tx.execute(
         'UPDATE dbo.accounts SET balance = balance + @amount WHERE id = @id',
         parameters: {'amount': 10, 'id': 2},
       );
-      await inner.execute(
+      await tx.execute(
         'INSERT INTO dbo.transfers (from_id, to_id, amount) '
         'VALUES (@from, @to, @amount)',
         parameters: {'from': 1, 'to': 2, 'amount': 10},
@@ -465,8 +470,9 @@ await connection.transaction((tx) async {
 
 Catch only when you have a real recovery decision; otherwise let the error
 propagate and roll back everything. One boundary is honest: if the rollback to
-the savepoint itself is refused (the failure took the whole batch down), the
-transaction is marked unusable and only `tx.rollback()` remains truthful.
+the savepoint itself is refused, or the server already rolled the transaction
+back, `tx.isDoomed` is true, every further statement and the commit throw, and
+only `tx.rollback()` remains truthful.
 
 ### 2.6 Stored procedures
 

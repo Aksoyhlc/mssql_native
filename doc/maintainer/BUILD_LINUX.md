@@ -7,7 +7,7 @@ installing the Dart package.
 
 ## Packaged target
 
-- Linux x64.
+- Linux x64, in `linux/`, and arm64, in `linux/arm64/`.
 - glibc 2.34 or later.
 - `libsybdb.so.5` for FreeTDS DB-Library.
 - `libmssql_native.so` for callbacks, cancellation state, and capability
@@ -36,12 +36,23 @@ Build only the native artifacts:
 
 Use `--clean` for a clean rebuild.
 
+The script builds for the machine it runs on. From any host with Docker, build
+either architecture in a container:
+
+```bash
+./scripts/build_linux_docker.sh --arch x64
+./scripts/build_linux_docker.sh --arch arm64
+```
+
+Both architectures share the headers in `linux/vendor/freetds/include`. An
+arm64 build fails if its headers differ from them.
+
 OpenSSL is enabled by default and linked statically into `libsybdb.so`.
 Character conversion comes from glibc iconv. `--without-openssl` produces a
 private TLS-free build.
 
-The rebuild writes
-`linux/vendor/freetds/freetds_features.cmake`. Keep it beside the matching
+The rebuild writes `freetds_features.cmake` into the architecture's
+`vendor/freetds` directory. Keep it beside the matching
 native libraries: the desktop hook and maintainer CMake path use it to ensure
 that the handler reports the same TLS capability as FreeTDS.
 

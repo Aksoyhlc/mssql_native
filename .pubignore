@@ -38,6 +38,13 @@ native/vendor/libressl/
 linux/vendor/freetds/lib/libct.so*
 linux/vendor/freetds/lib/libsybdb.so
 linux/vendor/freetds/lib/libsybdb.so.5
+linux/arm64/vendor/freetds/lib/*.a
+linux/arm64/vendor/freetds/lib/libct.so*
+linux/arm64/vendor/freetds/lib/libsybdb.so
+linux/arm64/vendor/freetds/lib/libsybdb.so.5
+linux/arm64/vendor/freetds/etc/
+linux/arm64/vendor/freetds/share/
+linux/arm64/vendor/freetds/bin/
 darwin/vendor/freetds/lib/
 */vendor/freetds/etc/
 */vendor/freetds/share/

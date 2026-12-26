@@ -7,6 +7,7 @@ import 'connection/metadata_decoder.dart';
 import 'connection/operation_gate.dart';
 import 'connection/procedure_binder.dart';
 import 'connection/row_budget.dart';
+import 'connection/transaction_health.dart';
 import 'exception.dart';
 import 'metadata_cache.dart';
 import 'models/bulk.dart';
@@ -61,6 +62,7 @@ class MssqlConnection with MssqlSession {
   bool _closeObserved = false;
   Future<void>? _closingFuture;
   bool _leasedByTransaction = false;
+  TransactionHealth _transactionHealth = TransactionHealth();
   bool? _hasHiddenColumnFlag;
   static int _tableParameterCounter = 0;
   int _repairCount = 0;
@@ -236,8 +238,8 @@ class MssqlConnection with MssqlSession {
         : null;
     config.validate();
     final runtime = MssqlRuntime.instance;
-    if (!runtime.isInitialized) await runtime.initialize();
     ensureTransportIsTrusted(config, runtime);
+    if (!runtime.isInitialized) await runtime.initialize();
     mssqlBeginConnectionOpen(runtime);
     ConnectionWorker? worker;
     try {
@@ -908,6 +910,7 @@ class MssqlConnection with MssqlSession {
           }
         } catch (_) {}
       }
+      if (!completed) await _checkTransactionAfterFailure();
     }
   }
 
@@ -1123,6 +1126,7 @@ class MssqlConnection with MssqlSession {
       ) async {
         _ensureAvailable();
         _leasedByTransaction = true;
+        final health = _transactionHealth = TransactionHealth();
         // What the session is at now, recorded before it moves, so that commit,
         // rollback and close all have the same thing to put back.
         final previous = _sessionState.isolation;
@@ -1141,6 +1145,7 @@ class MssqlConnection with MssqlSession {
           return mssqlCreateTransaction(
             this,
             _worker,
+            health: health,
             observation: observation,
           );
         } catch (_) {
@@ -1911,11 +1916,42 @@ SELECT
     try {
       return await action(context);
     } catch (_) {
+      await _checkTransactionAfterFailure();
       mssqlThrowIfCancelled(token);
       rethrow;
     } finally {
       _endOperation(context);
     }
+  }
+
+  Future<void> _checkTransactionAfterFailure() async {
+    final health = _transactionHealth;
+    if (!_leasedByTransaction || health.isLost) return;
+    if (isClosed) {
+      health.markUnknown();
+      return;
+    }
+    try {
+      if (await _openTransactionCountUnlocked() == 0) health.markRolledBack();
+    } catch (_) {
+      health.markUnknown();
+    }
+  }
+
+  Future<int> _openTransactionCountUnlocked() async {
+    final result = await _executeUnlocked(
+      command: 'SELECT @@TRANCOUNT AS open_transactions;',
+      procedure: false,
+      parameters: const <MssqlParameterBinding>[],
+      timeout: config.defaultQueryTimeout,
+      batchRows: 1,
+      maximumRows: 2,
+      maximumBytes: MssqlQueryOptions.defaults.maximumBytes,
+      queueWait: Duration.zero,
+      allowTransaction: true,
+      queryName: 'mssql_native.transactionDepth',
+    );
+    return result.resultSets.single.rows.single['open_transactions']! as int;
   }
 
   Future<OperationContext> _beginOperation(
@@ -2058,11 +2094,17 @@ SELECT
     );
   }
 
-  Future<T> _runTransactionNative<T>(Future<T> Function() action) =>
-      _runOperation<T>(null, (_) async {
-        _ensureAvailable(allowTransaction: true);
-        return action();
-      });
+  Future<T> _runTransactionNative<T>(
+    Future<T> Function() action, {
+    required bool rollback,
+  }) => _runOperation<T>(null, (_) async {
+    if (rollback) {
+      if (_closed) throw StateError('The SQL connection is closed.');
+    } else {
+      _ensureAvailable(allowTransaction: true);
+    }
+    return action();
+  });
 
   /// Gives the connection back after a transaction has finished with it.
   ///
@@ -2101,6 +2143,10 @@ SELECT
   /// only a session that cannot answer, or that still holds an open
   /// transaction, is discarded.
   Future<void> _settleAfterFailedRollback() async {
+    if (_transactionHealth.rolledBack && !isClosed) {
+      await _releaseAfterTransaction();
+      return;
+    }
     try {
       final result = await _executeWithinTransaction(
         'SELECT @@TRANCOUNT AS open_transactions;',
@@ -2133,6 +2179,9 @@ SELECT
 
   void _ensureAvailable({bool allowTransaction = false}) {
     if (_closed) throw StateError('The SQL connection is closed.');
+    if (_leasedByTransaction && allowTransaction) {
+      _transactionHealth.ensureUsable();
+    }
     if (_leasedByTransaction && !allowTransaction) {
       throw StateError(
         'The connection is leased by an active transaction. Run this through '
@@ -2297,8 +2346,9 @@ Future<MssqlExecutionResult> mssqlExecuteWithinTransaction(
 
 Future<T> mssqlRunTransactionNative<T>(
   MssqlConnection connection,
-  Future<T> Function() action,
-) => connection._runTransactionNative(action);
+  Future<T> Function() action, {
+  bool rollback = false,
+}) => connection._runTransactionNative(action, rollback: rollback);
 
 Future<void> mssqlReleaseAfterTransaction(MssqlConnection connection) =>
     connection._releaseAfterTransaction();

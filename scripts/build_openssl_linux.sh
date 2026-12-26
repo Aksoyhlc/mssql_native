@@ -21,7 +21,7 @@ done
 [[ -n "$PREFIX" ]] || { echo "--prefix is required." >&2; exit 2; }
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BUILD="$ROOT/.native-build/openssl/linux"
+BUILD="$ROOT/.native-build/openssl/linux-$(uname -m)"
 LOGICAL_PREFIX=/opt/mssql-native/openssl
 OPENSSL_VERSION="${OPENSSL_VERSION:-3.5.8}"
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-0}"

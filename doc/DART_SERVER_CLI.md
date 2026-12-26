@@ -26,7 +26,7 @@ A long-running server normally initializes once, owns one pool, and closes it
 before runtime shutdown:
 
 ```dart
-await MssqlRuntime.instance.initialize();
+await MssqlRuntime.instance.initialize(tls: const MssqlTlsTrust.system());
 
 final pool = MssqlConnectionPool(config);
 await pool.warmUp();
@@ -43,9 +43,8 @@ try {
 `withConnection` keeps session state and temporary tables on one lease.
 `pool.transaction` keeps every statement in the callback on one connection.
 
-This lifecycle uses the plaintext default. For TLS, set the connection's
-`encryption` to `require` or `strict` and pass the intended trust to
-`initialize(tls: ...)`.
+Connections are encrypted by default and are refused until trust is passed to
+`initialize(tls: ...)`. See [TLS](TLS.md) for the available choices.
 
 ## Server frameworks
 
@@ -63,18 +62,18 @@ server architecture. It demonstrates that a Dart Frog output can pass through
 
 ## Docker
 
-Build for Linux x64 on a Linux x64 builder. The example Dockerfile is under
+Build for Linux x64 or arm64 on a builder of the same architecture. The example Dockerfile is under
 `example_cli/`:
 
 ```bash
-docker build --platform linux/amd64 -f example_cli/Dockerfile -t mssql-cli .
+docker build --platform linux/amd64 -f example_cli/Dockerfile -t mssql-cli .   # or linux/arm64
 docker run --rm --env-file /path/to/database.env mssql-cli
 ```
 
 Mount a private CA file at runtime and set the application to use its path. Do
 not bake credentials or private certificates into the image.
 
-The packaged Linux binary requires glibc 2.34 or later. An Alpine/musl runtime
+The packaged Linux binaries require glibc 2.34 or later. An Alpine/musl runtime
 is not a compatible target for the committed library.
 
 ## Build-machine requirements

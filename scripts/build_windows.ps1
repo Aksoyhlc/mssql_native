@@ -1,4 +1,6 @@
 param(
+  [ValidateSet('x64','arm64')] [string]$Architecture = 'x64',
+  [string]$Generator = '',
   [ValidateSet('Debug','Release')] [string]$Configuration = 'Release',
   [switch]$RebuildFreeTds,
   # Wipe the OpenSSL and FreeTDS build directories first and compile both from
@@ -19,10 +21,12 @@ $ErrorActionPreference = 'Stop'
 $UseOpenSsl = -not $WithoutOpenSsl
 
 $Root = Split-Path -Parent $PSScriptRoot
-$Vendor = Join-Path $Root 'windows\vendor\freetds'
+$Payload = if ($Architecture -eq 'arm64') { Join-Path $Root 'windows\arm64' } else { Join-Path $Root 'windows' }
+$Vendor = Join-Path $Payload 'vendor\freetds'
+$Include = Join-Path $Root 'windows\vendor\freetds\include'
 $Required = @(
-  (Join-Path $Vendor 'include\sybdb.h'),
-  (Join-Path $Vendor 'include\tds_sysdep_public.h'),
+  (Join-Path $Include 'sybdb.h'),
+  (Join-Path $Include 'tds_sysdep_public.h'),
   (Join-Path $Vendor 'lib\sybdb.lib'),
   (Join-Path $Vendor 'bin\sybdb.dll')
 )
@@ -34,14 +38,15 @@ $FeaturesMatch = (Test-Path $Features) -and
 
 if ($RebuildFreeTds -or $Missing.Count -gt 0 -or -not $FeaturesMatch) {
   Write-Host 'FreeTDS needs rebuilding (requested, missing files or changed TLS mode)...' -ForegroundColor Cyan
-  $InvokeArgs = @{}
+  $InvokeArgs = @{ Architecture = $Architecture; Generator = $Generator }
   if ($CleanDependencies) { $InvokeArgs.Clean = $true }
   if ($UseOpenSsl) {
     if ([string]::IsNullOrWhiteSpace($OpenSslRoot)) {
-      $OpenSslRoot = Join-Path $Root '.native-build\openssl\windows-prefix'
+      $PrefixName = if ($Architecture -eq 'arm64') { 'windows-prefix-arm64' } else { 'windows-prefix' }
+      $OpenSslRoot = Join-Path $Root ".native-build\openssl\$PrefixName"
       # -Clean only when asked: build_openssl_windows.ps1 otherwise reuses a
       # prefix that already holds the headers and both static libraries.
-      $OpenSslArgs = @{ Prefix = $OpenSslRoot }
+      $OpenSslArgs = @{ Prefix = $OpenSslRoot; Architecture = $Architecture }
       if ($CleanDependencies) { $OpenSslArgs.Clean = $true }
       & "$PSScriptRoot\build_openssl_windows.ps1" @OpenSslArgs
     }
@@ -52,18 +57,17 @@ if ($RebuildFreeTds -or $Missing.Count -gt 0 -or -not $FeaturesMatch) {
 }
 
 
-$BridgeBuild = Join-Path $Root '.native-build\windows-bridge-x64'
+$BridgeBuild = Join-Path $Root ".native-build\windows-bridge-$Architecture"
 $NativeRoot = Join-Path $Root 'native'
 # CMake mis-parses backslashes in -D values on Windows (they read as escape
 # sequences), which corrupts the FreeTDS paths. Pass forward slashes, which
 # CMake accepts on every platform.
-$FreeTdsInclude = (Join-Path $Vendor 'include').Replace('\', '/')
+$FreeTdsInclude = $Include.Replace('\', '/')
 $FreeTdsLibrary = (Join-Path $Vendor 'lib\sybdb.lib').Replace('\', '/')
 $BridgeArgs = @(
   '-S', $NativeRoot,
   '-B', $BridgeBuild,
-  '-G', 'Visual Studio 17 2022',
-  '-A', 'x64',
+  "-DCMAKE_BUILD_TYPE=$Configuration",
   '-DCMAKE_POLICY_DEFAULT_CMP0091=NEW',
   '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded',
   "-DCMAKE_C_FLAGS_RELEASE=/O2 /Ob2 /DNDEBUG /Brepro /pathmap:$Root=.",
@@ -71,9 +75,13 @@ $BridgeArgs = @(
   "-DFREETDS_LIBRARY=$FreeTdsLibrary",
   "-DMSSQL_NATIVE_HAS_TLS=$(if ($UseOpenSsl) { 'ON' } else { 'OFF' })"
 )
+if ($Generator) { $BridgeArgs += @('-G', $Generator) }
+if ($Generator -ne 'Ninja') {
+  $BridgeArgs += @('-A', $(if ($Architecture -eq 'arm64') { 'ARM64' } else { 'x64' }))
+}
 & cmake @BridgeArgs
 if ($LASTEXITCODE -ne 0) { throw "Native bridge configure failed with exit code $LASTEXITCODE" }
-& cmake --build $BridgeBuild --config $Configuration --target mssql_native -- /m
+& cmake --build $BridgeBuild --config $Configuration --target mssql_native --parallel
 if ($LASTEXITCODE -ne 0) { throw "Native bridge build failed with exit code $LASTEXITCODE" }
 
 # The handler ships built, so that a consumer of the package needs no C
@@ -83,7 +91,7 @@ if ($LASTEXITCODE -ne 0) { throw "Native bridge build failed with exit code $LAS
 $BridgeDll = Get-ChildItem -Path $BridgeBuild -Recurse -Filter 'mssql_native.dll' |
   Select-Object -First 1
 if (-not $BridgeDll) { throw 'mssql_native.dll was not built.' }
-$StagedBin = Join-Path $Root 'windows\bin'
+$StagedBin = Join-Path $Payload 'bin'
 New-Item -ItemType Directory -Force -Path $StagedBin | Out-Null
 Copy-Item $BridgeDll.FullName (Join-Path $StagedBin 'mssql_native.dll') -Force
 Write-Host "Staged handler: $(Join-Path $StagedBin 'mssql_native.dll') ($($BridgeDll.Length) bytes)"
@@ -95,14 +103,15 @@ if (Test-Path $LegacyRuntime) {
   Remove-Item $LegacyRuntime -Force
 }
 
+& "$PSScriptRoot\verify_freetds.ps1" -Architecture $Architecture
+
 if ($NoFlutter) {
-  Write-Host "Windows FreeTDS and handler library build completed (TLS: $(if ($UseOpenSsl) { 'OpenSSL' } else { 'disabled' }))." -ForegroundColor Green
+  Write-Host "Windows $Architecture FreeTDS and handler library build completed (TLS: $(if ($UseOpenSsl) { 'OpenSSL' } else { 'disabled' }))." -ForegroundColor Green
   return
 }
 
 Push-Location $Root
 try {
-  & "$PSScriptRoot\verify_freetds.ps1"
   flutter pub get
   if ($LASTEXITCODE -ne 0) { throw "flutter pub get failed with exit code $LASTEXITCODE" }
 

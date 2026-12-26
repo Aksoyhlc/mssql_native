@@ -209,8 +209,8 @@ int32_t mssql_native_handlers_has_tls(void) {
 int32_t mssql_native_handlers_set_config_path(const char* path) {
   if (path == NULL || path[0] == '\0') return 0;
 #if defined(_WIN32)
-  // _putenv_s rather than setenv, which MSVC does not provide.
-  return _putenv_s("FREETDSCONF", path) == 0 ? 1 : 0;
+  dbsetifile((char*)path);
+  return 1;
 #else
   return setenv("FREETDSCONF", path, 1) == 0 ? 1 : 0;
 #endif

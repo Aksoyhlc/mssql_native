@@ -117,8 +117,8 @@ make_framework() { # $1 = source dylib, $2 = name, $3 = style: macos|ios|iossim
     echo "  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>"
     echo "  <key>CFBundleName</key><string>$name</string>"
     echo "  <key>CFBundlePackageType</key><string>FMWK</string>"
-    echo "  <key>CFBundleShortVersionString</key><string>0.2.0</string>"
-    echo "  <key>CFBundleVersion</key><string>0.2.0</string>"
+    echo "  <key>CFBundleShortVersionString</key><string>1.0.0</string>"
+    echo "  <key>CFBundleVersion</key><string>1.0.0</string>"
     case "$style" in
       macos)
         echo "  <key>LSMinimumSystemVersion</key><string>$MACOS_DEPLOYMENT_TARGET</string>" ;;
