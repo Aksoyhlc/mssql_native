@@ -74,19 +74,27 @@ The build hook packages the native libraries during `dart run`,
 `dart build cli` and Flutter builds, including Android and iOS. There is no
 separate build step and nothing to configure.
 
+Upgrading from 0.2.0? See the [migration guide](doc/MIGRATION.md).
+
 ## Getting started
 
 ```dart
 import 'package:mssql_native/mssql_native.dart';
 
 Future<void> main() async {
-  await MssqlRuntime.instance.initialize(tls: const MssqlTlsTrust.system());
+  await MssqlRuntime.instance.initialize(
+    tls: const MssqlTlsTrust(certificateAuthorityFile: 'sql-ca.pem'),
+    // Encrypt without checking the certificate:
+    // tls: const MssqlTlsTrust.insecureNoVerification(),
+  );
 
   final connection = await MssqlConnection.connect(
     host: 'sql.example.com',
     database: 'warehouse',
     username: 'app',
     password: password,
+    // No encryption, and no `tls` needed above:
+    // encryption: MssqlEncryption.off,
   );
 
   try {
@@ -105,19 +113,21 @@ Future<void> main() async {
 }
 ```
 
-`MssqlRuntime.instance.initialize` loads the native libraries and fixes
-certificate trust once per process. Call it before the first connection and
-shut it down when the application ends. Sessions are encrypted by default, so a
-connection is refused until trust is configured; see
-[Encryption and certificate trust](#encryption-and-certificate-trust).
+`sql-ca.pem` is the certificate the server is checked against. The commented
+lines are the alternatives;
+[Encryption and certificate trust](#encryption-and-certificate-trust) explains
+when to use each.
 
-In a Flutter application both calls belong in `main()`, before `runApp`, so no
-widget can reach an uninitialized runtime:
+Call `initialize` once, before the first connection, and `shutdown` when the
+application ends.
+
+In a Flutter application, initialize in `main()` before `runApp`, so no widget
+can reach an uninitialized runtime:
 
 ```dart
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await MssqlRuntime.instance.initialize(tls: const MssqlTlsTrust.system());
+  await MssqlRuntime.instance.initialize(tls: await loadTrust());
 
   final connection = await MssqlConnection.connect(
     host: 'sql.example.com',
@@ -129,6 +139,9 @@ Future<void> main() async {
   runApp(MyApp(connection: connection));
 }
 ```
+
+`loadTrust` is your own function that reads the certificate from an asset;
+[here is one](#certificates-in-a-flutter-application).
 
 One long-lived connection serves a typical application. Open a
 [pool](#connection-pooling) when several parts of it query concurrently.
@@ -495,49 +508,63 @@ the whole session is encrypted or the connection is refused. `strict`,
 `request` and `off` are the alternatives. `off` protects only the login packet;
 queries and results travel in the clear.
 
-**Certificate trust is per process**, because FreeTDS reads it from a
-configuration file located through an environment variable. Configure it once,
-before the first connection:
-
 ```dart
-await MssqlRuntime.instance.initialize(tls: const MssqlTlsTrust.system());
+await MssqlRuntime.instance.initialize();
 
 final connection = await MssqlConnection.connect(
   host: 'sql.example.com',
   database: 'warehouse',
   username: 'app',
   password: password,
+  encryption: MssqlEncryption.off, // or Encrypt=false in a connection string
 );
 ```
 
-Encrypting without configuring trust would produce a session that
-is encrypted but accepts any certificate, which is indistinguishable from a
-verified one. The driver refuses to connect instead, and the error names what
-to add.
+**Certificate trust is per process**, because FreeTDS reads it from a
+configuration file located through an environment variable. Pass it to
+`initialize`, before the first connection:
 
-`MssqlTlsTrust.system()` uses OpenSSL's default certificate paths. Those paths
-are normally empty on iOS, Android and Windows, so ship a PEM bundle there:
+| Your server | `tls` |
+|---|---|
+| Certificate from your own CA, or a self-signed one you can export as PEM | `MssqlTlsTrust(certificateAuthorityFile: 'sql-ca.pem')` |
+| Certificate from a public CA, client on Linux or macOS with OpenSSL's CA paths set up | `MssqlTlsTrust.system()` |
+| Self-signed certificate you cannot export, on a trusted network | `MssqlTlsTrust.insecureNoVerification()` |
 
-```dart
-await MssqlRuntime.instance.initialize(
-  tls: const MssqlTlsTrust(certificateAuthorityFile: '/etc/ssl/corp-ca.pem'),
-);
+The certificate has to name the `host` you connect to. When it carries another
+name, pass that as `expectedHostname`.
 
-// or from an asset, on mobile:
-await MssqlRuntime.instance.initialize(
-  tls: await MssqlTlsTrust.installPemBundle(bytes, file: '$support/roots.pem'),
-);
-```
+`MssqlTlsTrust.system()` uses OpenSSL's default certificate paths, not the
+Windows, Android or Apple certificate stores. Those paths are normally empty on
+Windows, iOS and Android and the connection fails, so use a PEM file there.
 
-`MssqlTlsTrust.insecureNoVerification()` encrypts without verifying, for a
-self-signed certificate on a private segment. It has to be written out, which
-is the point.
+`MssqlTlsTrust.insecureNoVerification()` stops passive reading of the traffic,
+but not someone who can intercept the connection.
+
+An encrypted connection without configured trust would accept any certificate,
+which is indistinguishable from a verified one. The driver refuses to connect
+instead, and the error names what to add.
 
 Calling `initialize` twice with different trust is an error rather than a
 silent no-op, so a second caller cannot believe it configured trust while open
 connections kept the first caller's.
 
 All supported platforms ship with TLS available.
+
+### Certificates in a Flutter application
+
+Ship the PEM file as an asset. The driver reads certificates from a file, so
+write it to a directory of the application, here one from `path_provider`:
+
+```dart
+Future<MssqlTlsTrust> loadTrust() async {
+  final pem = await rootBundle.load('assets/sql-ca.pem');
+  final support = await getApplicationSupportDirectory();
+  return MssqlTlsTrust.installPemBundle(
+    pem.buffer.asUint8List(pem.offsetInBytes, pem.lengthInBytes),
+    file: '${support.path}/sql-ca.pem',
+  );
+}
+```
 
 ### Old servers
 
@@ -809,6 +836,7 @@ concurrent work belongs on separate pooled connections. Named instances
 |---|---|
 | [Examples](doc/EXAMPLES.md) | every feature, with working code |
 | [API guide](doc/API.md) | types, rows, procedures, bulk copy, streaming, transactions |
+| [Migration guide](doc/MIGRATION.md) | moving from 0.2.0 to 1.0.0 |
 | [TLS](doc/TLS.md) | encryption and certificate trust in detail |
 | [Dart server and CLI](doc/DART_SERVER_CLI.md) | bundles, Docker, Serverpod, Dart Frog |
 | [Architecture](doc/ARCHITECTURE.md) | how the driver is put together |

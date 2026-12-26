@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1
+
+* Documentation only.
+
 ## 1.0.0
 
 * Breaking: connections are encrypted by default (`MssqlEncryption.require`), including connection strings without `Encrypt`. Configure trust once with `MssqlRuntime.instance.initialize(tls: ...)`, or pass `MssqlEncryption.off` for plaintext.
