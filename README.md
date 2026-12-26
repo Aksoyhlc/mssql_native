@@ -67,7 +67,7 @@ part of the SQL text.
 
 ```yaml
 dependencies:
-  mssql_native: ^1.0.0
+  mssql_native: ^1.0.1
 ```
 
 The build hook packages the native libraries during `dart run`,
