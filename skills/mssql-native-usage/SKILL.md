@@ -24,7 +24,9 @@ private `lib/src` symbol or invent an API from older documentation.
 import 'package:mssql_native/mssql_native.dart';
 
 Future<List<MssqlRow>> activeProducts() async {
-  await MssqlRuntime.instance.initialize(tls: const MssqlTlsTrust.system());
+  await MssqlRuntime.instance.initialize(
+    tls: const MssqlTlsTrust.insecureNoVerification(),
+  );
   final connection = await MssqlConnection.connect(
     host: 'sql.example.com',
     database: 'warehouse',
@@ -35,7 +37,7 @@ Future<List<MssqlRow>> activeProducts() async {
     return await connection.queryTypedRows(
       'SELECT id, name FROM dbo.products WHERE active = @active',
       parameters: {'active': true},
-      queryName: 'products.active',
+      options: const MssqlQueryOptions(queryName: 'products.active'),
     );
   } finally {
     await connection.close();
@@ -47,6 +49,20 @@ Bind data through `parameters`. Use `MssqlSql.quoteIdentifier` only when an
 identifier itself must be dynamic; it does not replace value binding. Keep
 credentials, SQL literals, and parameter values out of logs and use
 `queryName` for diagnostics.
+
+## Choose certificate trust by server
+
+| Server | `tls` passed to `initialize` |
+|---|---|
+| No certificate installed (the SQL Server default), trusted network | `MssqlTlsTrust.insecureNoVerification()` |
+| Own CA or an installed self-signed certificate | `MssqlTlsTrust(certificateAuthorityFile: ...)` |
+| Public CA, client on Linux or macOS with OpenSSL CA paths | `MssqlTlsTrust.system()` |
+
+`insecureNoVerification()` encrypts but does not prove the server's identity.
+Tell the user so, and do not use it for a server reached over the internet. Do
+not suggest `system()` on Windows, iOS or Android; it normally finds no
+certificates there. `encryption: MssqlEncryption.off` sends queries and results
+in the clear; use it only when the user asks for it.
 
 ## Choose ownership deliberately
 

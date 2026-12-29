@@ -83,9 +83,10 @@ import 'package:mssql_native/mssql_native.dart';
 
 Future<void> main() async {
   await MssqlRuntime.instance.initialize(
-    tls: const MssqlTlsTrust(certificateAuthorityFile: 'sql-ca.pem'),
-    // Encrypt without checking the certificate:
-    // tls: const MssqlTlsTrust.insecureNoVerification(),
+    // No certificate installed on the server: encrypt, but do not verify it.
+    tls: const MssqlTlsTrust.insecureNoVerification(),
+    // Certificate installed on the server: verify it.
+    // tls: const MssqlTlsTrust(certificateAuthorityFile: 'sql-ca.pem'),
   );
 
   final connection = await MssqlConnection.connect(
@@ -113,10 +114,9 @@ Future<void> main() async {
 }
 ```
 
-`sql-ca.pem` is the certificate the server is checked against. The commented
-lines are the alternatives;
-[Encryption and certificate trust](#encryption-and-certificate-trust) explains
-when to use each.
+Connections are encrypted by default. The example needs no certificate installed
+on the server and suits a network you trust. Over the internet, install one and
+[verify it](#encryption-and-certificate-trust).
 
 Call `initialize` once, before the first connection, and `shutdown` when the
 application ends.
@@ -127,7 +127,9 @@ can reach an uninitialized runtime:
 ```dart
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await MssqlRuntime.instance.initialize(tls: await loadTrust());
+  await MssqlRuntime.instance.initialize(
+    tls: const MssqlTlsTrust.insecureNoVerification(),
+  );
 
   final connection = await MssqlConnection.connect(
     host: 'sql.example.com',
@@ -140,8 +142,8 @@ Future<void> main() async {
 }
 ```
 
-`loadTrust` is your own function that reads the certificate from an asset;
-[here is one](#certificates-in-a-flutter-application).
+To verify the server's certificate instead, ship it
+[as an asset](#certificates-in-a-flutter-application).
 
 One long-lived connection serves a typical application. Open a
 [pool](#connection-pooling) when several parts of it query concurrently.
@@ -526,23 +528,25 @@ configuration file located through an environment variable. Pass it to
 
 | Your server | `tls` |
 |---|---|
-| Certificate from your own CA, or a self-signed one you can export as PEM | `MssqlTlsTrust(certificateAuthorityFile: 'sql-ca.pem')` |
+| No certificate installed, which is how SQL Server is set up by default | `MssqlTlsTrust.insecureNoVerification()` |
+| Certificate from your own CA, or a self-signed one you installed | `MssqlTlsTrust(certificateAuthorityFile: 'sql-ca.pem')` |
 | Certificate from a public CA, client on Linux or macOS with OpenSSL's CA paths set up | `MssqlTlsTrust.system()` |
-| Self-signed certificate you cannot export, on a trusted network | `MssqlTlsTrust.insecureNoVerification()` |
 
-The certificate has to name the `host` you connect to. When it carries another
-name, pass that as `expectedHostname`.
+Without an installed certificate, SQL Server creates its own each time it
+starts, so there is nothing a client could verify it against.
+`insecureNoVerification()` still encrypts all traffic. It stops passive reading,
+but not someone who can intercept the connection and pose as the server, so use
+it on a network you trust.
+
+A verified certificate has to name the `host` you connect to. When it carries
+another name, pass that as `expectedHostname`.
 
 `MssqlTlsTrust.system()` uses OpenSSL's default certificate paths, not the
 Windows, Android or Apple certificate stores. Those paths are normally empty on
 Windows, iOS and Android and the connection fails, so use a PEM file there.
 
-`MssqlTlsTrust.insecureNoVerification()` stops passive reading of the traffic,
-but not someone who can intercept the connection.
-
-An encrypted connection without configured trust would accept any certificate,
-which is indistinguishable from a verified one. The driver refuses to connect
-instead, and the error names what to add.
+When `tls` is missing, the driver refuses an encrypted connection instead of
+quietly skipping the check, and the error names what to add.
 
 Calling `initialize` twice with different trust is an error rather than a
 silent no-op, so a second caller cannot believe it configured trust while open
